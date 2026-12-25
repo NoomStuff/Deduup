@@ -333,10 +333,11 @@ export class UpdateManager {
          if (hash.digest("hex").toLowerCase() !== expectedHash.toLowerCase()) throw new Error("The download was damaged. Download it again.");
          // Publish without overwriting a file created while the download was in flight.
          // Downloads can live on a filesystem without hard links; both methods refuse an existing file.
+         // Windows reports a hard link on exFAT as EISDIR.
          try {
             await link(temporary, destination);
          } catch (error) {
-            if (!["ENOTSUP", "ENOSYS", "EPERM", "EXDEV", "EOPNOTSUPP"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+            if (!["ENOTSUP", "ENOSYS", "EPERM", "EISDIR", "EXDEV", "EOPNOTSUPP"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
             await copyFile(temporary, destination, constants.COPYFILE_EXCL);
          }
          await rm(temporary);
