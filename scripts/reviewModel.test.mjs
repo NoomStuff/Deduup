@@ -158,3 +158,35 @@ test("final review sets pair each move with what the set keeps", () => {
       ]
    );
 });
+
+test("between equal images, autoselect keeps the original over its download, backup or numbered name", () => {
+   const at = (path, extra = {}) => ({ ...image(path.split("/").at(-1), 800, 600, 500), originalPath: `C:/lib/${path}`, ...extra });
+   const windows = (item) => ({ ...item, originalPath: item.originalPath.replaceAll("/", "\\") });
+   const prefers = (keep, ...others) => {
+      for (const images of [[keep, ...others], [...others, keep], [keep, ...others].map(windows), [...others, keep].map(windows)])
+         assert.equal(getLargestImage(makeSet("set_020", 0, images)).originalPath.replaceAll("\\", "/"), keep.originalPath);
+   };
+   prefers(at("Photos/a.jpg"), at("Downloads/a (1).jpg"), at("Old phone backup/a.jpg"));
+   for (const folder of ["photos_backup", "Backup2022", "Back-up", "Photos old", "Photos - Copy (2)", "Copy of Photos", "WhatsApp Images"])
+      prefers(at("Zomer/a.jpg"), at(`${folder}/a.jpg`));
+   for (const folder of ["Kopie", "Foto's - kopie", "Kopie van Foto's", "Gedownload", "Reservekopie", "Foto's oud"])
+      prefers(at("Zomer/a.jpg"), at(`${folder}/a.jpg`));
+
+   // An album that merely contains one of the words is still an album.
+   for (const album of ["Old town", "Golden hour", "Oud en nieuw", "Download festival", "Copy shop", "Temple"])
+      prefers(at(`${album}/a.jpg`, { modifiedAt: 1e12 }), at("Aaa/a.jpg", { modifiedAt: 2e12 }));
+
+   // A number or "copy" in a name only counts next to the name it was made from.
+   prefers(at("Photos/IMG_1.jpg"), at("Photos/IMG_1 (1).jpg"), at("Photos/IMG_1 - Copy.jpg"), at("Photos/IMG_1 - kopie (2).jpg"));
+   prefers(at("Photos/Holiday (12).jpg", { modifiedAt: 1e12 }), at("Phone/IMG_5512.jpg", { modifiedAt: 2e12 }));
+   prefers(at("Photos/Holiday (12).jpg"), at("Downloads/IMG_5512.jpg"));
+
+   // The oldest wins, but a missing date (1970, or 1980 on FAT drives) is not old.
+   prefers(at("Two/b.jpg", { modifiedAt: 1e12 }), at("One/a.jpg", { modifiedAt: 2e12 }));
+   prefers(at("Two/b.jpg", { modifiedAt: 1e12 }), at("One/a.jpg", { modifiedAt: 0 }), at("Six/a.jpg", { modifiedAt: Date.UTC(1980, 0, 1) }));
+   prefers(at("Two/a.jpg", { modifiedAt: 0 }), at("One/b.jpg", { modifiedAt: Date.UTC(1980, 0, 1) }));
+
+   // Quality still comes first, wherever the image lives.
+   prefers(at("Downloads/a (1).jpg", { width: 1600, height: 1200 }), at("Photos/a.jpg"));
+   prefers(at("Downloads/a (1).jpg", { size: 501 }), at("Photos/a.jpg"));
+});

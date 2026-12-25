@@ -35,7 +35,8 @@ const topics: { id: HelpTab; label: string; body: ReactNode }[] = [
                <li>The scanner sorts similar images into sets along the strip at the bottom, grouped by image difference. Lower means more alike.</li>
                <li>
                   In each set, keep the image you prefer and discard the rest. The number on each image is its key: 1–9 discard images, Shift with a number
-                  keeps only that image, X discards a whole set, and Autoselect (right-click a set or band) keeps the largest image of a set.
+                  keeps only that image, X discards a whole set, and Autoselect (right-click a set or band) keeps the largest image of a set, and the original
+                  when they are equal.
                </li>
                <li>Open the final review, move the discarded images to the duplicate folder, and recycle that folder when you're happy.</li>
             </ol>
