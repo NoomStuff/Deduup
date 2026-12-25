@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { mock } from "bun:test";
 
 // The shared updater core imports Electron. These checks only need its pure functions.
 mock.module("electron", () => ({ app: { isPackaged: false }, net: {} }));
-const { fetchAvailableUpdate, isNewerVersion } = await import("../src/main/update-manager.ts");
+const { fetchAvailableUpdate, isNewerVersion, stageAppImage } = await import("../src/main/update-manager.ts");
 
 const releaseResponse = (release) => new Response(JSON.stringify(release), { status: 200 });
 
@@ -102,5 +105,34 @@ test("release checks have a timeout and reject links outside this project's rele
             return releaseResponse({ ...release, html_url });
          })
       );
+   }
+});
+
+test("an AppImage update waits beside the app until it takes its place", async () => {
+   const root = await mkdtemp(join(tmpdir(), "deduup-appimage-"));
+   try {
+      const appImage = join(root, "Deduup.AppImage");
+      const downloads = await mkdtemp(join(root, "downloads-"));
+      const download = join(downloads, "Deduup-linux-x64.AppImage");
+      await writeFile(appImage, "old");
+      await writeFile(download, "new");
+      const updater = { installerPath: download };
+
+      stageAppImage(updater, download, appImage)(false);
+      assert.equal(await readFile(appImage, "utf8"), "old");
+      assert.equal(await readFile(download, "utf8"), "new");
+      assert.equal((await readdir(root)).length, 2);
+
+      const finish = stageAppImage(updater, download, appImage);
+      await unlink(appImage);
+      await rename(updater.installerPath, appImage);
+      finish(true);
+      assert.equal(await readFile(appImage, "utf8"), "new");
+      assert.deepEqual(await readdir(downloads), []);
+      assert.equal((await readdir(root)).length, 2);
+      assert.throws(() => stageAppImage(updater, download, appImage));
+      assert.equal((await readdir(root)).length, 2);
+   } finally {
+      await rm(root, { recursive: true, force: true });
    }
 });
