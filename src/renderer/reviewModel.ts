@@ -187,21 +187,46 @@ export const getResumeIndex = (groups: ImageSet[], currentSetId: string | null):
    return savedIndex < 0 ? 0 : savedIndex;
 };
 
+const secondhandFolder =
+   /(?<!\p{L})(?:back[- ]?ups?|reservekopie(?:ën)?|whatsapp|telegram|downloads|gedownload)(?!\p{L})|(?<!\p{L})(?:old|oud|cop(?:y|ies)|kopie(?:ën)?|duplicates?)(?: ?\(\d+\))?$|^(?:copy of|kopie van) |^(?:temp|tmp|download)$/iu;
+const copiedNameParts = /^(?:copy of|kopie van) |(?:(?: -)? (?:copy|kopie)(?: \d+)?| ?\(\d+\))+$/giu;
+
+const getNameStem = (file: string): string => file.replace(/\.[^.]*$/u, "").toLowerCase();
+
+/** Unset dates arrive as 1970, or as 1980 from FAT drives, and would otherwise count as the oldest. */
+const getKnownDate = (modifiedAt: number): number => (modifiedAt < Date.UTC(1990, 0) ? Number.MAX_SAFE_INTEGER : modifiedAt);
+
 /**
- * The auto-keep pick: the largest image by pixel count, then by file size, then by
- * name for stability. Deliberately ignores filenames beyond tie-breaking so the
- * choice is always explainable as "kept the largest image".
+ * The auto-keep pick: the largest image by pixel count, then by file size. Between
+ * equals the original stays over its download or backup, then the oldest one.
  */
 export const getLargestImage = (imageSet: ImageSet): ImageItem => {
-   let largest = imageSet.images[0];
+   const stems = new Set(imageSet.images.map((image) => getNameStem(image.file)));
+   const [largest] = imageSet.images
+      .map((image) => {
+         const stem = getNameStem(image.file);
+         const originalStem = stem.replace(copiedNameParts, "");
+         return {
+            image,
+            pixels: image.width * image.height,
+            secondhandFolders: splitPath(getParentFolder(image.originalPath)).filter((part) => secondhandFolder.test(part)).length,
+            hasCopiedName: Number(originalStem !== stem && stems.has(originalStem)),
+            date: getKnownDate(image.modifiedAt),
+         };
+      })
+      .sort(
+         (left, right) =>
+            right.pixels - left.pixels ||
+            right.image.size - left.image.size ||
+            left.secondhandFolders - right.secondhandFolders ||
+            left.hasCopiedName - right.hasCopiedName ||
+            left.date - right.date ||
+            left.image.file.localeCompare(right.image.file)
+      );
    if (largest === undefined) {
       throw new Error(`Image set ${imageSet.id} has no images to pick from`);
    }
-   for (const image of imageSet.images) {
-      const rank = image.width * image.height - largest.width * largest.height || image.size - largest.size || largest.file.localeCompare(image.file);
-      if (rank > 0) largest = image;
-   }
-   return largest;
+   return largest.image;
 };
 
 /** How one image's value compares inside its set: the strongest, a weaker one, or no difference worth showing. */
