@@ -2,6 +2,7 @@ import { memo } from "react";
 import type { CSSProperties, MouseEvent, RefObject } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { ImageSet } from "../../shared/types.js";
+import { toTilePreviewUrl } from "../../shared/previewUrl.js";
 import type { ContextMenuState, SimilarityBand } from "../appTypes.js";
 import { getSimilarityColor, type LibrarySetRow } from "../reviewModel.js";
 import { tooltipProps } from "../tooltip.js";
@@ -23,6 +24,7 @@ interface ReviewFilmstripProps {
 interface FilmstripItemProps {
    number: string;
    label: string;
+   keptCount: string;
    state: LibrarySetRow["state"];
    differenceText: string;
    isActive: boolean;
@@ -33,17 +35,19 @@ interface FilmstripItemProps {
 }
 
 const FilmstripItem = memo(function FilmstripItem(props: FilmstripItemProps) {
+   const cover = props.imageSet.images.find((image) => image.sourceStatus === "available" || image.sourceStatus === "movedByApp");
    return (
       <button
          aria-current={props.isActive ? "true" : undefined}
+         aria-label={`Set ${props.number}, ${props.label} kept`}
          className={`filmstrip__item${props.isActive ? " filmstrip__item--active" : ""} filmstrip__item--${props.state}`}
          onClick={() => props.onNavigate(props.index)}
          onContextMenu={(event) => props.onSetContextMenu(event, props.imageSet)}
          type="button"
          {...tooltipProps(`Set ${props.number}`, `${props.label} kept · difference ${props.differenceText}`)}
       >
-         <span>{props.number}</span>
-         <small>{props.label}</small>
+         {cover !== undefined && <img alt="" draggable={false} loading="lazy" src={toTilePreviewUrl(cover.previewUrl)} />}
+         <small>{props.keptCount}</small>
       </button>
    );
 });
@@ -121,6 +125,7 @@ export const ReviewFilmstrip = memo(function ReviewFilmstrip(props: ReviewFilmst
                                     index={index}
                                     isActive={imageSet.id === props.currentSetId}
                                     key={imageSet.id}
+                                    keptCount={row?.state === "open" ? String(imageSet.images.length) : (row?.label ?? "")}
                                     label={row?.label ?? ""}
                                     number={row?.number ?? ""}
                                     onNavigate={props.onNavigate}

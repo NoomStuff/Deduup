@@ -20,6 +20,11 @@ export const createPreviewUrl = (filePath: string, kind: PreviewKind, revision: 
 
 const thumbnailCache = new Map<string, Promise<Thumbnail>>();
 const thumbnailCacheLimit = 256;
+/** Tiles are a few KB each and cached apart, so scrolling the filmstrip never evicts the images on screen. */
+const tileCache = new Map<string, Promise<Thumbnail>>();
+const tileCacheLimit = 4000;
+const tileBox = { width: 240, height: 160 };
+type EncodedKind = Exclude<PreviewKind, "full">;
 
 // Encodes wait here instead of going straight to sharp, whose thread pool
 // drains strictly in request order. Holding an arrow key requests every set
@@ -27,6 +32,7 @@ const thumbnailCacheLimit = 256;
 // backlog instead of waiting behind it.
 const maxConcurrentEncodes = 4;
 interface PendingEncode {
+   kind: EncodedKind;
    filePath: string;
    resolve: (thumbnail: Thumbnail) => void;
    reject: (error: unknown) => void;
@@ -38,6 +44,7 @@ export const clearThumbnailCache = (): void => {
    for (const encode of pendingEncodes.values()) encode.reject(new Error("Preview cache was reset"));
    pendingEncodes.clear();
    thumbnailCache.clear();
+   tileCache.clear();
 };
 
 /**
@@ -59,10 +66,10 @@ const getThumbnailBox = (): { width: number; height: number } => {
  * JPEG encodes several times faster than WebP at the same visual quality.
  * Only images with transparency need WebP to keep their alpha channel.
  */
-const encodeThumbnail = async (filePath: string): Promise<Thumbnail> => {
+const encodeThumbnail = async (filePath: string, kind: EncodedKind): Promise<Thumbnail> => {
    const source = sharp(filePath, { animated: false, failOn: "none" });
    const { hasAlpha } = await source.metadata();
-   const resized = source.rotate().resize({ ...getThumbnailBox(), fit: "inside", withoutEnlargement: true });
+   const resized = source.rotate().resize({ ...(kind === "tile" ? tileBox : getThumbnailBox()), fit: "inside", withoutEnlargement: true });
    return hasAlpha
       ? { data: await resized.webp({ quality: 82, effort: 2 }).toBuffer(), type: "image/webp" }
       : { data: await resized.jpeg({ quality: 85 }).toBuffer(), type: "image/jpeg" };
@@ -70,12 +77,14 @@ const encodeThumbnail = async (filePath: string): Promise<Thumbnail> => {
 
 const startNextEncode = (): void => {
    while (activeEncodes < maxConcurrentEncodes) {
-      const newest = [...pendingEncodes].at(-1);
+      // The images of the set on screen go before any filmstrip tile.
+      const pending = [...pendingEncodes];
+      const newest = pending.filter(([, encode]) => encode.kind === "thumbnail").at(-1) ?? pending.at(-1);
       if (newest === undefined) return;
       const [newestKey, encode] = newest;
       pendingEncodes.delete(newestKey);
       activeEncodes += 1;
-      encodeThumbnail(encode.filePath)
+      encodeThumbnail(encode.filePath, encode.kind)
          .then(encode.resolve, encode.reject)
          .finally(() => {
             activeEncodes -= 1;
@@ -84,22 +93,24 @@ const startNextEncode = (): void => {
    }
 };
 
-const getThumbnail = (filePath: string, cacheKey: string): Promise<Thumbnail> => {
-   const cached = thumbnailCache.get(cacheKey);
+const getThumbnail = (filePath: string, kind: EncodedKind, revisionKey: string): Promise<Thumbnail> => {
+   const cache = kind === "tile" ? tileCache : thumbnailCache;
+   const cacheKey = `${kind}${revisionKey}`;
+   const cached = cache.get(cacheKey);
    if (cached !== undefined) {
       // Map iteration order is insertion order: re-insert to keep the entry young.
-      thumbnailCache.delete(cacheKey);
-      thumbnailCache.set(cacheKey, cached);
+      cache.delete(cacheKey);
+      cache.set(cacheKey, cached);
       return cached;
    }
-   if (thumbnailCache.size >= thumbnailCacheLimit) {
-      const oldestKey = thumbnailCache.keys().next().value;
-      if (oldestKey !== undefined) thumbnailCache.delete(oldestKey);
+   if (cache.size >= (kind === "tile" ? tileCacheLimit : thumbnailCacheLimit)) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
    }
-   const promise = new Promise<Thumbnail>((resolve, reject) => pendingEncodes.set(cacheKey, { filePath, resolve, reject }));
-   thumbnailCache.set(cacheKey, promise);
+   const promise = new Promise<Thumbnail>((resolve, reject) => pendingEncodes.set(cacheKey, { kind, filePath, resolve, reject }));
+   cache.set(cacheKey, promise);
    promise.catch(() => {
-      if (thumbnailCache.get(cacheKey) === promise) thumbnailCache.delete(cacheKey);
+      if (cache.get(cacheKey) === promise) cache.delete(cacheKey);
    });
    startNextEncode();
    return promise;
@@ -118,8 +129,8 @@ export const registerPreviewProtocol = (isAllowed: (filePath: string) => boolean
             for (const [name, value] of file.headers) if (name !== "cache-control") headers.set(name, value);
             return new Response(file.body, { headers, status: file.status, statusText: file.statusText });
          }
-         if (url.hostname !== "thumbnail") return new Response("Unknown preview kind", { status: 400 });
-         const thumbnail = await getThumbnail(filePath, `${url.pathname}${url.search}`);
+         if (url.hostname !== "thumbnail" && url.hostname !== "tile") return new Response("Unknown preview kind", { status: 400 });
+         const thumbnail = await getThumbnail(filePath, url.hostname, `${url.pathname}${url.search}`);
          headers.set("content-type", thumbnail.type);
          return new Response(new Uint8Array(thumbnail.data), { headers });
       } catch {
