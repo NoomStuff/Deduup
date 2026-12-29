@@ -86,8 +86,8 @@ const topics: { id: HelpTab; label: string; body: ReactNode }[] = [
             </p>
             <h3>The filmstrip</h3>
             <p>
-               A dot under a set tile marks its choices: amber has some discards, and red means every image is discarded. Click a tile to jump there; a band tag
-               jumps to its whole group.
+               Each tile shows a set and how many images it has. Amber means some are discarded, red means all of them are. Click a tile to jump there; a band
+               tag jumps to its whole group.
             </p>
             <h3>The final review</h3>
             <p>
